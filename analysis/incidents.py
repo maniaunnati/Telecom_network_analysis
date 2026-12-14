@@ -108,7 +108,7 @@ def detect_cell_incidents(conn, cell_to_site):
 
         nonlocal run_count, single_down_runs
 
-        if run_count >= 2:
+        if run_count >= 3:
 
             incidents.append({
                 "site_id": cell_to_site[cell_id],
