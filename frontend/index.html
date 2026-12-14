@@ -1,0 +1,382 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Telecom NOC Dashboard</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f3f6fb;
+    color: #172033;
+}
+
+header {
+    background: #14233c;
+    color: white;
+    padding: 22px 5%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+header h1 { margin: 5px 0; font-size: 25px; }
+header small { color: #b9c8df; }
+
+main {
+    max-width: 1450px;
+    margin: auto;
+    padding: 25px;
+}
+
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 15px;
+    margin-bottom: 22px;
+}
+
+.card, .panel {
+    background: white;
+    padding: 20px;
+    border-radius: 12px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.05);
+}
+
+.card small { color: #64748b; }
+.card h2 { font-size: 27px; margin: 12px 0 0; }
+
+.panel { margin-bottom: 22px; overflow: hidden; }
+
+.panel h2 { font-size: 19px; margin-top: 0; }
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+th, td {
+    text-align: left;
+    padding: 11px;
+    border-bottom: 1px solid #edf0f5;
+}
+
+th { background: #f8fafc; color: #526078; }
+
+.status {
+    padding: 5px 9px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: bold;
+}
+
+.PLANNED { background: #e0f2fe; color: #075985; }
+.UNPLANNED { background: #fee2e2; color: #991b1b; }
+
+.heatmap-wrap {
+    overflow-x: auto;
+    background: #f8fafc;
+    padding: 12px;
+    border-radius: 8px;
+}
+
+canvas {
+    width: 100%;
+    max-width: 1152px;
+    height: auto;
+    display: block;
+    image-rendering: pixelated;
+}
+
+.legend {
+    display: flex;
+    gap: 20px;
+    flex-wrap: wrap;
+    margin: 14px 0;
+    font-size: 12px;
+    color: #526078;
+}
+
+.dot {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    margin-right: 5px;
+    border-radius: 2px;
+}
+
+button {
+    background: #2563eb;
+    border: none;
+    color: white;
+    padding: 10px 17px;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+footer {
+    color: #64748b;
+    text-align: center;
+    padding: 20px;
+    font-size: 12px;
+}
+
+.error { color: #b91c1c; }
+
+@media(max-width: 600px) {
+    main { padding: 12px; }
+    header { padding: 18px; }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <div>
+        <small>NETWORK OPERATIONS CENTER</small>
+        <h1>Telecom Network Dashboard</h1>
+        <small>48-hour network health and performance monitoring</small>
+    </div>
+    <div>
+        <strong>HANDOVER: NOC-1798</strong>
+        <br><br>
+        <button onclick="loadDashboard()">Refresh Data</button>
+    </div>
+</header>
+
+<main>
+
+    <section class="cards" id="summary">
+        <div class="card">Loading network data...</div>
+    </section>
+
+    <section class="panel">
+        <h2>Cell Availability Heatmap</h2>
+        <p>Each row is a network cell. Each column represents a five-minute interval.</p>
+
+        <div class="legend">
+            <span><i class="dot" style="background:#16a34a"></i>Available</span>
+            <span><i class="dot" style="background:#dc2626"></i>Down</span>
+            <span><i class="dot" style="background:#94a3b8"></i>Missing reading</span>
+        </div>
+
+        <div class="heatmap-wrap">
+            <canvas id="heatmap" width="1152" height="960"></canvas>
+        </div>
+
+        <p>Timeline: 7 December 2026 – 9 December 2026 UTC</p>
+        <small id="cell-count"></small>
+    </section>
+
+    <section class="panel">
+        <h2>Network Incidents</h2>
+        <div style="overflow-x:auto">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Site</th>
+                        <th>Cells</th>
+                        <th>Start (UTC)</th>
+                        <th>End (UTC)</th>
+                        <th>Duration</th>
+                        <th>Classification</th>
+                    </tr>
+                </thead>
+                <tbody id="incident-table"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>Sleeping Cell Suspects</h2>
+        <p>Cells with sustained zero traffic during corresponding active Day 1 intervals.</p>
+
+        <div style="overflow-x:auto">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Cell ID</th>
+                        <th>Site</th>
+                        <th>Vendor</th>
+                        <th>Zero Traffic</th>
+                        <th>Start (Day 2 UTC)</th>
+                    </tr>
+                </thead>
+                <tbody id="sleeping-table"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <p id="message"></p>
+
+</main>
+
+<footer>
+    Telecom NOC Analyzer · Handover Reference: NOC-1798
+</footer>
+
+<script>
+
+async function api(path) {
+    const response = await fetch(path);
+    const result = await response.json();
+
+    if (result.handover_ref !== "NOC-1798") {
+        throw new Error("Invalid handover reference");
+    }
+
+    if (!response.ok) {
+        throw new Error(result.data?.error || "API request failed");
+    }
+
+    return result.data;
+}
+
+
+function showSummary(data) {
+
+    const cards = [
+        ["Total Cells", data.total_cells],
+        ["Clean Readings", Number(data.clean_readings).toLocaleString()],
+        ["Total Traffic", data.total_traffic_gb.toLocaleString() + " GB"],
+        ["Mean PRB", data.mean_prb + "%"],
+        ["Unplanned Incidents", data.unplanned_incidents],
+        ["Sleeping Suspects", data.sleeping_cells]
+    ];
+
+    document.getElementById("summary").innerHTML =
+        cards.map(([name, value]) => `
+            <div class="card">
+                <small>${name}</small>
+                <h2>${value}</h2>
+            </div>
+        `).join("");
+}
+
+
+function showIncidents(rows) {
+
+    const tbody = document.getElementById("incident-table");
+
+    tbody.innerHTML = rows.map(r => `
+        <tr>
+            <td>${r.site_id}</td>
+            <td>${r.cells}</td>
+            <td>${r.start_utc}</td>
+            <td>${r.end_utc}</td>
+            <td>${r.duration_minutes} min</td>
+            <td><span class="status ${r.status}">${r.status}</span></td>
+        </tr>
+    `).join("");
+
+    if (!rows.length) {
+        tbody.innerHTML = "<tr><td colspan='6'>No incident data found.</td></tr>";
+    }
+}
+
+
+function showSleeping(rows) {
+
+    const tbody = document.getElementById("sleeping-table");
+
+    tbody.innerHTML = rows.map(r => `
+        <tr>
+            <td><strong>${r.cell_id}</strong></td>
+            <td>${r.site_id}</td>
+            <td>${r.vendor}</td>
+            <td>${r.zero_minutes} minutes</td>
+            <td>${r.start_time_utc || "N/A"}</td>
+        </tr>
+    `).join("");
+
+    if (!rows.length) {
+        tbody.innerHTML = "<tr><td colspan='5'>No suspects found.</td></tr>";
+    }
+}
+
+
+function drawHeatmap(rows) {
+
+    const canvas = document.getElementById("heatmap");
+    const ctx = canvas.getContext("2d");
+
+    const width = 2;
+    const height = 2;
+
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const colors = {
+        "0": "#16a34a",
+        "1": "#dc2626",
+        "2": "#94a3b8"
+    };
+
+    rows.forEach((row, y) => {
+
+        for (let x = 0; x < row.slots.length; x++) {
+
+            ctx.fillStyle = colors[row.slots[x]] || "#94a3b8";
+
+            ctx.fillRect(
+                x * width,
+                y * height,
+                width,
+                height
+            );
+        }
+    });
+
+    document.getElementById("cell-count").innerText =
+        "Displaying " + rows.length + " cells across 576 intervals.";
+
+}
+
+
+async function loadDashboard() {
+
+    const message = document.getElementById("message");
+
+    message.innerText = "Loading network information...";
+    message.className = "";
+
+    try {
+
+        const [summary, incidents, sleeping, heatmap] = await Promise.all([
+            api("/api/summary"),
+            api("/api/incidents"),
+            api("/api/sleeping-cells"),
+            api("/api/heatmap")
+        ]);
+
+        showSummary(summary);
+        showIncidents(incidents);
+        showSleeping(sleeping);
+        drawHeatmap(heatmap);
+
+        message.innerText = "Dashboard updated successfully.";
+
+    } catch (error) {
+
+        message.innerText = "Dashboard error: " + error.message;
+        message.className = "error";
+
+    }
+}
+
+loadDashboard();
+
+</script>
+
+</body>
+</html>
